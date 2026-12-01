@@ -35,6 +35,10 @@ command -v python3 >/dev/null 2>&1 || die "python3 was not found on PATH."
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die \
   "Python 3.10 or newer is required; python3 is $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')."
 
+# the rootview package comes from the rootview checkout next to bpf-radar
+ROOTVIEW_PKG="../../../rootview/build"
+[[ -f "$ROOTVIEW_PKG/pyproject.toml" ]] || die "needs a rootview checkout next to bpf-radar ($(cd ../../.. && pwd)/rootview)."
+
 # A venv whose interpreter has gone missing is worse than no venv at all: it is
 # what a moved or copied checkout leaves behind, and every command run against
 # it fails confusingly. Rebuild rather than try to use it.
@@ -50,9 +54,9 @@ fi
 
 # Reinstall when the venv is new or a dependency has changed, so picking up a
 # new requirement never depends on anyone remembering to.
-if [[ ! -f "$STAMP" || pyproject.toml -nt "$STAMP" || ../../build/pyproject.toml -nt "$STAMP" ]]; then
+if [[ ! -f "$STAMP" || pyproject.toml -nt "$STAMP" || "$ROOTVIEW_PKG/pyproject.toml" -nt "$STAMP" ]]; then
   note "installing dependencies (this takes a moment the first time)"
-  "$VENV/bin/pip" install --quiet --disable-pip-version-check --editable ".[dev]" --editable ../../build
+  "$VENV/bin/pip" install --quiet --disable-pip-version-check --editable ".[dev]" --editable "$ROOTVIEW_PKG"
   touch "$STAMP"
 fi
 
