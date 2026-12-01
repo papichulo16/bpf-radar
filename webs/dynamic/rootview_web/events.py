@@ -40,6 +40,10 @@ class Event(dict):
         return cls(type="detection", data=detection.model_dump(mode="json"))
 
     @classmethod
+    def resolved(cls, detection: Detection) -> "Event":
+        return cls(type="resolved", data={"detection_id": detection.detection_id, "vm_id": detection.vm_id})
+
+    @classmethod
     def scan(cls, result: ScanResult) -> "Event":
         """A completed scan pass, without the detections themselves.
 
@@ -51,12 +55,24 @@ class Event(dict):
             data={
                 "vm_id": result.vm_id,
                 "finished_at": result.finished_at.isoformat(),
+                "duration_ms": round((result.finished_at - result.started_at).total_seconds() * 1000),
                 "programs_examined": result.programs_examined,
                 "maps_examined": result.maps_examined,
                 "detection_count": len(result.detections),
                 "errors": result.errors,
             },
         )
+
+    @classmethod
+    def ready(cls) -> "Event":
+        """Marks the end of the replayed history for one subscriber.
+
+        Everything before it on a connection already happened; everything after
+        it is happening now. A page that reacts to change -- rather than just
+        rendering what it is sent -- needs that boundary, otherwise replayed
+        history reads as a burst of live news every time it connects.
+        """
+        return cls(type="ready", data={})
 
     @classmethod
     def status(cls, message: str, **extra: Any) -> "Event":
@@ -153,6 +169,14 @@ async def sse_source(
     down cleanly.
     """
     async with bus.subscribe(replay=replay) as queue:
+        # Whatever is in the queue at this instant is the replayed history:
+        # subscribe() filled it synchronously and nothing has awaited since, so
+        # no live event can have slipped in. Draining exactly that many events
+        # puts the marker at the true boundary.
+        for _ in range(queue.qsize()):
+            yield format_sse(queue.get_nowait())
+        yield format_sse(Event.ready())
+
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=keepalive)

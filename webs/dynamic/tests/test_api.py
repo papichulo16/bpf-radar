@@ -7,6 +7,7 @@ from markupsafe import escape
 
 from rootview_web import deliverables
 from rootview_web.app import build_backend
+from rootview_web.backends.base import BackendError
 from rootview_web.backends.libvmi import LibVMIBackend
 from rootview_web.config import Settings
 from rootview_web.templating import STATIC_DIR
@@ -158,6 +159,46 @@ def test_dashboard_reports_findings_when_they_exist():
     assert "Hidden eBPF program" in page
 
 
+
+def test_dashboard_does_not_claim_clear_while_a_guest_fails_to_scan():
+    backend = FakeBackend()
+
+    async def broken(vm_id):
+        raise BackendError("no kernel profile")
+
+    backend.scan = broken
+    with client_with(backend) as c:
+        c.portal.call(c.app.state.scanner.scan_once)
+        page = c.get("/dashboard").text
+    assert 'data-state="degraded"' in page
+    assert "no kernel profile" in page
+
+
+def test_scan_now_publishes_through_the_scanner(compromised_client):
+    scanner = compromised_client.app.state.scanner
+    bus = compromised_client.app.state.bus
+    scanner.forget()
+    mark = len(bus.history())
+    compromised_client.post("/api/vms/vm-1/scan")
+    compromised_client.post("/api/vms/vm-1/scan")
+    published = [e["data"]["detection_id"] for e in bus.history()[mark:] if e["type"] == "detection"]
+    assert len(published) == len(set(published)) > 0
+    assert scanner.latest("vm-1") is not None
+
+
+def test_findings_link_to_their_introspection_row():
+    with client_with(FakeBackend(compromised_snapshot())) as c:
+        c.portal.call(c.app.state.scanner.scan_once)
+        page = c.get("/dashboard").text
+    assert "/introspect?vm=vm-1#prog-99" in page
+
+
+def test_introspect_cross_links_programs_and_maps(compromised_client):
+    page = compromised_client.get("/introspect", params={"vm": "vm-1"}).text
+    assert 'id="prog-99"' in page and 'id="map-98"' in page
+    assert 'href="#map-98"' in page
+    assert 'href="#prog-99"' in page
+
 # --------------------------------------------------------------------------
 # course project header
 # --------------------------------------------------------------------------
@@ -297,7 +338,6 @@ def test_diagrams_reveal_without_javascript(unconfigured_client):
 
 
 def test_libvmi_backend_can_be_selected():
-    """Selecting the unwritten backend must not stop the server from starting."""
     assert isinstance(build_backend(Settings(backend="libvmi")), LibVMIBackend)
 
 
@@ -306,20 +346,27 @@ def test_unknown_backend_name_is_rejected():
         build_backend(Settings(backend="nonsense"))
 
 
+class UnfinishedBackend(FakeBackend):
+    async def list_vms(self):
+        raise NotImplementedError("list_vms is not implemented yet")
+
+    async def scan(self, vm_id):
+        raise NotImplementedError("scan is not implemented yet")
+
+
 def test_pages_still_render_with_an_unimplemented_backend():
-    """Someone filling in the backend should be able to see the interface while
+    """Someone writing a backend should be able to see the interface while
     none of its methods work yet."""
-    with client_with(LibVMIBackend()) as c:
+    with client_with(UnfinishedBackend()) as c:
         for path in ("/", "/dashboard", "/introspect"):
             assert c.get(path).status_code == 200, path
-        assert "No introspection backend connected" in c.get("/dashboard").text
 
 
 def test_api_reports_unimplemented_as_501():
     """501 says the backend is unwritten; 500 would blame the web server."""
-    with client_with(LibVMIBackend()) as c:
+    with client_with(UnfinishedBackend()) as c:
         assert c.get("/api/vms").status_code == 501
-        assert c.post("/api/vms/x/scan").status_code == 501
+        assert c.post("/api/vms/vm-1/scan").status_code == 501
 
 
 def test_openapi_schema_is_generated(unconfigured_client):
