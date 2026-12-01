@@ -1,8 +1,7 @@
 QUICK START
 -----------
-    git clone https://github.com/papichulo16/rootview.git
-    cd rootview/webs-src/dynamic
-    git checkout 2-webserver
+    git clone https://github.com/papichulo16/bpf-radar.git
+    cd bpf-radar/webs/dynamic
     ./run.sh
 
 Then open http://127.0.0.1:8000  — Ctrl-C to stop.
